@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Goal → Milestone → Task トラッカー（Dark/Light + Weekly Review）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    /* Progress bar animation */
+    .anim-bar { transition: width 600ms ease-in-out; }
+    /* Print-friendly tweaks */
+    @media print {
+      body { background: #fff !important; color: #111 !important; }
+      .no-print { display: none !important; }
+      .card { box-shadow: none !important; border-color: #bbb !important; }
+      .print-break { page-break-inside: avoid; break-inside: avoid; }
+      .print-title { font-size: 18pt; }
+      .print-subtitle { font-size: 12pt; color: #333; }
+      .print-divider { border-top: 1px solid #999; margin: 8pt 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    // ===== Utilities =====
+    const LS_KEY = "gmt-tracker-v3"; // bump
+    const load = () => { try { const raw = localStorage.getItem(LS_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; } };
+    const save = (state) => { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch {} };
+    const uid = (p="id") => p + "-" + Math.random().toString(36).slice(2,9);
+    const cls = (...xs) => xs.filter(Boolean).join(" ");
+    const todayISO = () => new Date().toISOString().slice(0,10);
+
+    // ===== Default Data =====
+    const DEFAULT_DATA = {
+      theme: "dark", // "dark" | "light"
+      goals: [
+        {
+          id: uid("goal"),
+          title: "ワーホリ成功（出発・現地定着）",
+          targetDate: "2026-02-01",
+          description: "英語・資金・コーヒー実務を整え、現地で働き生活を開始",
+          milestones: [
+            { id: uid("ms"), title: "英語力：B1→B2相当", weight: 40, tasks: [
+              { id: uid("t"), title: "英語日記を30日継続", done: false },
+              { id: uid("t"), title: "会話練習100時間（オンライン/対面）", done: false },
+              { id: uid("t"), title: "カフェ接客フレーズを英語で暗記", done: false },
+            ]},
+            { id: uid("ms"), title: "資金：貯金100万円 + 現地初月分の余力", weight: 35, tasks: [
+              { id: uid("t"), title: "毎月の予算表を作成・運用", done: false },
+              { id: uid("t"), title: "副業（Web/製本/ブログ）で月+5万円", done: false },
+              { id: uid("t"), title: "不要物の売却で+5万円", done: false },
+            ]},
+            { id: uid("ms"), title: "コーヒー：現場即戦力", weight: 25, tasks: [
+              { id: uid("t"), title: "ハンドドリップ再現性：3回連続合格", done: false },
+              { id: uid("t"), title: "エスプレッソ抽出：適正範囲で安定", done: false },
+              { id: uid("t"), title: "ラテアート3種（ハート/チューリップ/ロゼッタ）", done: false },
+            ]},
+          ],
+        },
+        {
+          id: uid("goal"),
+          title: "収入の安定化（複線化）",
+          targetDate: "2025-12-31",
+          description: "ジム勤務+夜勤+Web+製本+メディアの複線で月25万円",
+          milestones: [
+            { id: uid("ms"), title: "ジム+夜勤の安定運用", weight: 30, tasks: [
+              { id: uid("t"), title: "月間シフトテンプレ化", done: false },
+              { id: uid("t"), title: "生活リズム（睡眠/食事）固定", done: false },
+            ]},
+            { id: uid("ms"), title: "Web制作：月2件継続受注", weight: 35, tasks: [
+              { id: uid("t"), title: "ポートフォリオ1枚LP作成", done: false },
+              { id: uid("t"), title: "営業テンプレと見積書整備", done: false },
+            ]},
+            { id: uid("ms"), title: "製本/ブログ/Kindle：月+7万円", weight: 35, tasks: [
+              { id: uid("t"), title: "製本ライン最適化（原価/工数表）", done: false },
+              { id: uid("t"), title: "Living Echoes：週2本更新", done: false },
+            ]},
+          ],
+        },
+        {
+          id: uid("goal"),
+          title: "サマースタイルアワード出場（来年5月）",
+          targetDate: "2026-05-15",
+          description: "減量→増量→減量の期分けと舞台準備",
+          milestones: [
+            { id: uid("ms"), title: "今期：体脂肪12%へ", weight: 40, tasks: [
+              { id: uid("t"), title: "食事計画（PFC/カロリー）をシート化", done: false },
+              { id: uid("t"), title: "週4筋トレ×4週継続", done: false },
+            ]},
+            { id: uid("ms"), title: "来期：筋量アップ", weight: 30, tasks: [
+              { id: uid("t"), title: "BIG3のフォーム動画を毎週見直し", done: false },
+            ]},
+            { id: uid("ms"), title: "直前期：8%仕上げ", weight: 30, tasks: [
+              { id: uid("t"), title: "ポージング練習を週3回", done: false },
+            ]},
+          ],
+        },
+      ],
+    };
+
+    // ===== Theme helpers =====
+    function useThemeClasses(theme) {
+      const isDark = theme === "dark";
+      return {
+        page: isDark ? "bg-slate-950 text-slate-100" : "bg-slate-50 text-slate-900",
+        subtext: isDark ? "text-slate-400" : "text-slate-600",
+        card: isDark ? "bg-slate-900/60 border-slate-700" : "bg-white border-slate-200",
+        btnPrimary: isDark ? "bg-emerald-600 text-white hover:bg-emerald-500" : "bg-emerald-600 text-white hover:bg-emerald-500",
+        btnSecondary: isDark ? "border-emerald-700 text-emerald-300 hover:bg-emerald-900/30" : "border-emerald-300 text-emerald-700 hover:bg-emerald-50",
+        input: isDark ? "bg-slate-900 border-slate-700" : "bg-white border-slate-300",
+        border: isDark ? "border-slate-700" : "border-slate-300",
+        listHover: isDark ? "hover:bg-emerald-900/20" : "hover:bg-emerald-50",
+        accentTrack: isDark ? "bg-emerald-950" : "bg-emerald-100",
+        accentBar: isDark ? "bg-emerald-500" : "bg-emerald-600",
+        neutralTrack: isDark ? "bg-slate-800" : "bg-slate-200",
+        neutralBar: isDark ? "bg-slate-300" : "bg-slate-700",
+        link: isDark ? "text-emerald-300" : "text-emerald-700",
+        checkbox: isDark ? "accent-emerald-500" : "accent-emerald-600",
+      };
+    }
+
+    // ===== App =====
+    function App(){
+      const [data, setData] = useState(() => load() ?? DEFAULT_DATA);
+      const [activeGoalId, setActiveGoalId] = useState(data.goals[0]?.id ?? "");
+      const theme = data.theme || "dark";
+      const t = useThemeClasses(theme);
+
+      useEffect(()=>{ save(data); },[data]);
+      useEffect(()=>{
+        document.body.className = t.page; // apply page classes
+      }, [theme]);
+
+      const activeGoal = data.goals.find(g=>g.id===activeGoalId) ?? data.goals[0];
+
+      // CRUD
+      const setTheme = (mode) => setData(d => ({ ...d, theme: mode }));
+      const addGoal = () => {
+        const g = { id: uid("goal"), title: "新しい目標", targetDate: "", description: "", milestones: [] };
+        setData(d => ({ ...d, goals:[...d.goals, g] }));
+        setActiveGoalId(g.id);
+      };
+      const updateGoal = (goalId, patch) => setData(d => ({ ...d, goals: d.goals.map(g=>g.id===goalId?{...g, ...patch}:g)}));
+      const removeGoal = (goalId) => {
+        if(!confirm("この目標を削除しますか？")) return;
+        setData(d=>({ ...d, goals: d.goals.filter(g=>g.id!==goalId) }));
+      };
+      const autoNextWeight = (goalId) => {
+        const g = data.goals.find(x=>x.id===goalId);
+        if(!g) return 0;
+        const used = g.milestones.reduce((s,m)=>s+(Number(m.weight)||0),0);
+        const left = Math.max(0, 100 - used);
+        return left>0? Math.min(left, 100) : 0;
+      };
+      const addMilestone = (goalId) => {
+        const ms = { id: uid("ms"), title: "新しいマイルストーン", weight: autoNextWeight(goalId), tasks: [] };
+        setData(d=>({ ...d, goals: d.goals.map(g=> g.id===goalId? { ...g, milestones:[...g.milestones, ms] }: g)}));
+      };
+      const updateMilestone = (goalId, msId, patch) => setData(d=>({ ...d, goals: d.goals.map(g=>{
+        if(g.id!==goalId) return g;
+        return { ...g, milestones: g.milestones.map(m=> m.id===msId? { ...m, ...patch }: m)};
+      })}));
+      const removeMilestone = (goalId, msId) => setData(d=>({ ...d, goals: d.goals.map(g=> g.id===goalId? { ...g, milestones: g.milestones.filter(m=>m.id!==msId)}: g)}));
+
+      const addTask = (goalId, msId) => {
+        const t = { id: uid("t"), title: "新しいタスク", done:false, doneAt:null };
+        setData(d=>({ ...d, goals: d.goals.map(g=>{
+          if(g.id!==goalId) return g;
+          return { ...g, milestones: g.milestones.map(m=> m.id===msId? { ...m, tasks:[...m.tasks, t]}: m)};
+        })}));
+      };
+      const updateTask = (goalId, msId, taskId, patch) => setData(d=>({ ...d, goals: d.goals.map(g=>{
+        if(g.id!==goalId) return g;
+        return { ...g, milestones: g.milestones.map(m=>{
+          if(m.id!==msId) return m;
+          return { ...m, tasks: m.tasks.map(tt=> {
+            if(tt.id!==taskId) return tt;
+            const next = { ...tt, ...patch };
+            // manage doneAt
+            if(patch && "done" in patch) {
+              next.doneAt = patch.done ? new Date().toISOString() : null;
+            }
+            return next;
+          })};
+        }) };
+      })}));
+      const removeTask = (goalId, msId, taskId) => setData(d=>({ ...d, goals: d.goals.map(g=>{
+        if(g.id!==goalId) return g;
+        return { ...g, milestones: g.milestones.map(m=> m.id===msId? { ...m, tasks: m.tasks.filter(t=>t.id!==taskId)}: m)};
+      })}));
+
+      // Progress
+      const milestoneProgress = (ms) => {
+        const total = ms.tasks.length || 1;
+        const done = ms.tasks.filter(t=>t.done).length;
+        return Math.round((done/total)*100);
+      };
+      const goalProgress = (g) => {
+        const ms = g.milestones;
+        if(ms.length===0) return 0;
+        const totalWeight = Math.max(1, ms.reduce((s,m)=> s + (Number(m.weight)||0), 0));
+        const sum = ms.reduce((acc,m)=> acc + (milestoneProgress(m) * (Number(m.weight)||0)), 0);
+        return Math.round(sum / totalWeight);
+      };
+      const overall = useMemo(()=>{
+        if(!data.goals.length) return 0;
+        const avg = data.goals.reduce((s,g)=> s + goalProgress(g), 0)/data.goals.length;
+        return Math.round(avg);
+      },[data]);
+
+      // Weekly Review (last 7 days)
+      const [reviewFrom, setReviewFrom] = useState(() => {
+        const d = new Date(); d.setDate(d.getDate()-7);
+        return d.toISOString().slice(0,10);
+      });
+      const [reviewTo, setReviewTo] = useState(() => todayISO());
+      const reviewData = useMemo(()=>{
+        const from = new Date(reviewFrom + "T00:00:00");
+        const to = new Date(reviewTo + "T23:59:59");
+        const completed = [];
+        const upcoming = [];
+        for(const g of data.goals){
+          for(const m of g.milestones){
+            for(const tsk of m.tasks){
+              if(tsk.done && tsk.doneAt){
+                const dt = new Date(tsk.doneAt);
+                if(dt>=from && dt<=to){
+                  completed.push({ goal:g, ms:m, task:tsk });
+                }
+              }
+            }
+          }
+          // upcoming milestone dates (use goal targetDate as proxy + show milestones)
+          if(g.targetDate){
+            const tgt = new Date(g.targetDate+"T00:00:00");
+            if(tgt>=from && tgt<=to){
+              upcoming.push({ goal:g, date:g.targetDate });
+            }
+          }
+        }
+        // group completed by goal
+        const byGoal = {};
+        completed.forEach(x=>{
+          const k = x.goal.id;
+          if(!byGoal[k]) byGoal[k] = { goal:x.goal, items:[] };
+          byGoal[k].items.push(x);
+        });
+        const listByGoal = Object.values(byGoal).sort((a,b)=>a.goal.title.localeCompare(b.goal.title));
+        return { completed, listByGoal, upcoming };
+      }, [data, reviewFrom, reviewTo]);
+
+      return (
+        <div className="min-h-screen p-4 md:p-8">
+          <div className="max-w-6xl mx-auto space-y-6">
+
+            {/* Header */}
+            <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 no-print">
+              <div>
+                <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Goal → Milestone → Task トラッカー</h1>
+                <p className={cls("text-sm mt-1", t.subtext)}>最終目標を分割して、タスク消化で視覚的にゴールへ近づく。ローカル保存・印刷対応。</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <ThemeToggle theme={theme} setTheme={setTheme} t={t} />
+                <ExportImport data={data} setData={setData} setActiveGoalId={setActiveGoalId} t={t} />
+                <button onClick={addGoal} className={cls("px-3 py-2 rounded-xl", t.btnPrimary)}>＋目標</button>
+                <button onClick={() => window.print()} className={cls("px-3 py-2 rounded-xl border", t.btnSecondary)}>印刷</button>
+              </div>
+            </header>
+
+            {/* Overall Progress */}
+            <section className="grid md:grid-cols-3 gap-4 print-break">
+              <Card t={t}>
+                <div className={cls("text-xs", t.subtext)}>全体進捗</div>
+                <ProgressBar value={overall} t={t} accent />
+                <div className="mt-2 text-sm">{overall}% 完了</div>
+              </Card>
+
+              <Card className="md:col-span-2" t={t}>
+                <div className={cls("text-xs mb-2", t.subtext)}>目標一覧</div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {data.goals.map(g=> (
+                    <button key={g.id} onClick={()=>setActiveGoalId(g.id)} className={cls(
+                      "p-4 rounded-2xl border text-left transition-colors",
+                      t.border,
+                      t.listHover,
+                      activeGoalId===g.id?"border-emerald-500":""
+                    )}>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-semibold line-clamp-2">{g.title}</h3>
+                        <span className={cls("text-xs", t.subtext)}>{g.targetDate||"期限未設定"}</span>
+                      </div>
+                      <div className="mt-2"><ProgressBar value={goalProgress(g)} height="h-2" t={t} accent /></div>
+                      <div className={cls("mt-1 text-xs", t.subtext)}>{goalProgress(g)}% ・ MS {g.milestones.length}</div>
+                    </button>
+                  ))}
+                </div>
+              </Card>
+            </section>
+
+            {/* Active Goal Detail */}
+            {activeGoal && (
+              <Card t={t} className="print-break">
+                <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+                  <div className="flex-1">
+                    <input
+                      value={activeGoal.title}
+                      onChange={(e)=>updateGoal(activeGoal.id,{title:e.target.value})}
+                      className={cls("w-full text-lg md:text-xl font-semibold rounded-xl border px-3 py-2", t.input, t.border)}
+                    />
+                    <input
+                      type="date"
+                      value={activeGoal.targetDate||""}
+                      onChange={(e)=>updateGoal(activeGoal.id,{targetDate:e.target.value})}
+                      className={cls("mt-2 rounded-xl border px-3 py-2 text-sm", t.input, t.border)}
+                    />
+                    <textarea
+                      value={activeGoal.description||""}
+                      onChange={(e)=>updateGoal(activeGoal.id,{description:e.target.value})}
+                      placeholder="説明（任意）"
+                      className={cls("mt-2 w-full rounded-xl border px-3 py-2 text-sm", t.input, t.border)}
+                      rows={2}
+                    />
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className={cls("text-xs", t.subtext)}>ゴール進捗</div>
+                    <div className="text-3xl font-bold">{goalProgress(activeGoal)}%</div>
+                    <button onClick={()=>removeGoal(activeGoal.id)} className={cls("mt-2 text-sm underline no-print", t.link)}>目標を削除</button>
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="font-semibold">マイルストーン</h4>
+                    <button onClick={()=>addMilestone(activeGoal.id)} className={cls("px-3 py-2 rounded-xl text-sm no-print", t.btnPrimary)}>＋マイルストーン</button>
+                  </div>
+
+                  <div className="grid md:grid-cols-2 gap-3">
+                    {activeGoal.milestones.map(ms=> (
+                      <div key={ms.id} className={cls("p-3 rounded-xl border", t.border)}>
+                        <div className="flex items-start justify-between gap-2">
+                          <input
+                            value={ms.title}
+                            onChange={e=>updateMilestone(activeGoal.id, ms.id, {title:e.target.value})}
+                            className={cls("font-medium w-full rounded-lg border px-2 py-1", t.input, t.border)}
+                          />
+                          <div className={cls("text-xs text-right w-28", t.subtext)}>
+                            <label className="block">重み(%)</label>
+                            <input type="number" min={0} max={100} value={ms.weight||0} onChange={e=>updateMilestone(activeGoal.id,ms.id,{weight:Number(e.target.value)||0})} className={cls("w-full rounded-lg border px-2 py-1", t.input, t.border)} />
+                          </div>
+                        </div>
+
+                        <div className="mt-2">
+                          <ProgressBar value={milestoneProgress(ms)} height="h-2" t={t} accent />
+                          <div className={cls("mt-1 text-xs", t.subtext)}>{milestoneProgress(ms)}% ・ タスク {ms.tasks.length}</div>
+                        </div>
+
+                        <ul className="mt-2 space-y-2">
+                          {ms.tasks.map(task=> (
+                            <li key={task.id} className="flex items-center justify-between gap-2">
+                              <label className="flex items-center gap-2 flex-1">
+                                <input type="checkbox" className={cls("w-4 h-4", t.checkbox)} checked={!!task.done} onChange={()=>updateTask(activeGoal.id, ms.id, task.id, {done:!task.done})} />
+                                <input value={task.title} onChange={e=>updateTask(activeGoal.id, ms.id, task.id, {title:e.target.value})} className={cls("w-full rounded-lg border px-2 py-1 text-sm", t.input, t.border, task.done?"line-through opacity-70":"")} />
+                              </label>
+                              <button onClick={()=>removeTask(activeGoal.id, ms.id, task.id)} className={cls("text-xs no-print", t.link)}>削除</button>
+                            </li>
+                          ))}
+                        </ul>
+
+                        <div className="mt-2 no-print"><button onClick={()=>addTask(activeGoal.id, ms.id)} className={cls("text-sm underline", t.link)}>＋タスク追加</button></div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {/* Weekly Review */}
+            <Card t={t} className="print-break">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="font-semibold">週次レビュー</h3>
+                <div className="flex items-center gap-2 no-print">
+                  <input type="date" value={reviewFrom} onChange={e=>setReviewFrom(e.target.value)} className={cls("rounded-lg border px-2 py-1 text-sm", t.input, t.border)} />
+                  <span className={cls("text-sm", t.subtext)}>〜</span>
+                  <input type="date" value={reviewTo} onChange={e=>setReviewTo(e.target.value)} className={cls("rounded-lg border px-2 py-1 text-sm", t.input, t.border)} />
+                </div>
+              </div>
+
+              <div className={cls("text-sm mb-2", t.subtext)}>
+                期間内に完了したタスク：<span className="font-semibold text-inherit">{reviewData.completed.length}</span> 件
+              </div>
+
+              {reviewData.listByGoal.length === 0 ? (
+                <div className={cls("text-sm", t.subtext)}>該当期間の完了タスクはありません。</div>
+              ) : (
+                <div className="space-y-3">
+                  {reviewData.listByGoal.map(({goal, items}) => (
+                    <div key={goal.id} className={cls("p-3 rounded-xl border", t.border)}>
+                      <div className="flex items-center justify-between">
+                        <div className="font-medium">{goal.title}</div>
+                        <div className={cls("text-xs", t.subtext)}>進捗 {goalProgress(goal)}%</div>
+                      </div>
+                      <ul className="mt-2 list-disc pl-5 space-y-1 text-sm">
+                        {items.map(({ms, task}) => (
+                          <li key={task.id}>
+                            <span className={cls("mr-2 px-2 py-0.5 rounded-full text-xs", theme==="dark"?"bg-emerald-900/40 text-emerald-200":"bg-emerald-100 text-emerald-700")}>{ms.title}</span>
+                            {task.title}
+                            {task.doneAt && <span className={cls("ml-2 text-xs", t.subtext)}>完了: {new Date(task.doneAt).toLocaleString()}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-4 grid md:grid-cols-2 gap-3">
+                <div className={cls("p-3 rounded-xl border", t.border)}>
+                  <div className="font-medium mb-1">来週のフォーカス（自由記入）</div>
+                  <textarea rows="5" placeholder="例：英会話を合計4時間／Web案件の見積テンプレ完成／ドリップの粉粒度を固定して3回テスト…" className={cls("w-full rounded-lg border px-3 py-2 text-sm", t.input, t.border)}></textarea>
+                </div>
+                <div className={cls("p-3 rounded-xl border", t.border)}>
+                  <div className="font-medium mb-1">振り返りメモ</div>
+                  <textarea rows="5" placeholder="良かったこと／改善点／気づき" className={cls("w-full rounded-lg border px-3 py-2 text-sm", t.input, t.border)}></textarea>
+                </div>
+              </div>
+            </Card>
+
+          </div>
+        </div>
+      );
+    }
+
+    function ThemeToggle({ theme, setTheme, t }){
+      return (
+        <div className={cls("flex items-center gap-1 rounded-xl overflow-hidden border", t.border)}>
+          <button onClick={()=>setTheme("dark")} className={cls("px-3 py-2 text-sm", theme==="dark"?"bg-emerald-600 text-white":"")}>Dark</button>
+          <button onClick={()=>setTheme("light")} className={cls("px-3 py-2 text-sm", theme==="light"?"bg-emerald-600 text-white":"")}>Light</button>
+        </div>
+      );
+    }
+
+    function Card({ children, className, t }){
+      return <section className={cls("rounded-2xl p-4 shadow-sm border card", t.card, className)}>{children}</section>;
+    }
+
+    function ExportImport({ data, setData, setActiveGoalId, t }){
+      const exportJSON = () => {
+        const blob = new Blob([JSON.stringify(data,null,2)], { type:"application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href=url; a.download=`goals-${new Date().toISOString().slice(0,10)}.json`; a.click();
+        URL.revokeObjectURL(url);
+      };
+      const importJSON = (file) => {
+        const r = new FileReader();
+        r.onload = ()=>{
+          try{
+            const parsed = JSON.parse(r.result);
+            if(!parsed?.goals) throw new Error();
+            setData(parsed);
+            setActiveGoalId(parsed.goals[0]?.id ?? "");
+          }catch{ alert("読み込みに失敗しました"); }
+        };
+        r.readAsText(file);
+      };
+      return (
+        <div className="flex items-center gap-2">
+          <button onClick={exportJSON} className={cls("px-3 py-2 rounded-xl border", t.border, t.input)}>エクスポート</button>
+          <label className={cls("px-3 py-2 rounded-xl border cursor-pointer", t.border, t.input)}>
+            インポート
+            <input type="file" accept="application/json" className="hidden" onChange={(e)=> e.target.files?.[0] && importJSON(e.target.files[0])} />
+          </label>
+        </div>
+      );
+    }
+
+    function ProgressBar({ value, height="h-3", t, accent=false }){
+      const [w, setW] = useState(0);
+      useEffect(()=>{ requestAnimationFrame(()=> setW(Math.max(0, Math.min(100, value||0)))); }, [value]);
+      return (
+        <div className={cls("w-full rounded-full overflow-hidden", height, accent?t.accentTrack:t.neutralTrack)}>
+          <div className={cls("h-full anim-bar", accent?t.accentBar:t.neutralBar)} style={{ width: w + "%" }}></div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
